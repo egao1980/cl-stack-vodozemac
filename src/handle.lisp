@@ -196,6 +196,14 @@ several values, of which the first is the handle."
                (unwind-protect (with-handles ,more ,@body)
                  (close-handle ,handle))))))))
 
+(declaim (notinline keep-alive))
+
+(defun keep-alive (object)
+  "Do nothing. No compiler may drop a call of a NOTINLINE function, so OBJECT is reachable
+until this one."
+  (declare (ignore object))
+  nil)
+
 (defun call-with-pointer (operation handle class function)
   "Call FUNCTION with the pointer of HANDLE, alone with it, and return its values. A
 handle that is not of CLASS never reaches the library."
@@ -207,7 +215,10 @@ handle that is not of CLASS never reaches the library."
       (let ((pointer (handle-pointer handle)))
         (when pointer
           (setf open t
-                values (multiple-value-list (funcall function pointer))))))
+                values (multiple-value-list (funcall function pointer)))
+          ;; Without this a handle that the caller has dropped, a temporary, could be
+          ;; finalized, and the object freed, while the library works on it.
+          (keep-alive handle))))
     (if open
         (values-list values)
         (error 'vodozemac-closed-error :operation operation))))

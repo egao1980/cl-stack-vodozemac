@@ -82,3 +82,20 @@
   (trivial-garbage:gc :full t)
   (with-handles ((account (make-account)))
     (ok (= 43 (length (account-ed25519-key account))))))
+
+(deftest a-temporary-handle-is-not-freed-in-use
+  ;; Nothing but the call holds these handles, and the call is long enough for a garbage
+  ;; collection on another thread to fall into it.
+  (let* ((plaintext (filled 2000000 7))
+         (done nil)
+         (collector (concurrency-protocol:make-thread
+                     (lambda ()
+                       ;; The pause lets the other thread run between two collections.
+                       (loop until done
+                             do (trivial-garbage:gc :full t)
+                                (sleep 0.005))))))
+    (unwind-protect
+         (ok (loop repeat 20
+                   always (< 2000000 (length (group-encrypt (make-group-session) plaintext)))))
+      (setf done t)
+      (concurrency-protocol:join-thread collector))))
