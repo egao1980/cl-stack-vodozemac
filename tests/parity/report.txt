@@ -1,0 +1,47 @@
+Lisp: vodozemac 0.12.0. Python: vodozemac 0.10.0.
+agree   Lisp verifies a signature by Python
+agree   Python verifies a signature by Lisp
+agree   both refuse it for another text
+agree   Olm from Lisp: Python opens the session
+agree   Olm from Lisp: Lisp refuses a changed message
+agree   Olm from Lisp: Lisp decrypts type 1
+agree   Olm from Lisp: Lisp refuses it a second time
+agree   Olm from Lisp: Python refuses a changed message
+agree   Olm from Lisp: Python decrypts type 1
+agree   Olm from Lisp: Python refuses it a second time
+agree   Olm from Python: Lisp opens the session
+agree   Olm from Python: Python refuses a changed message
+agree   Olm from Python: Python decrypts type 1
+agree   Olm from Python: Python refuses it a second time
+agree   Olm from Python: Lisp refuses a changed message
+agree   Olm from Python: Lisp decrypts type 1
+agree   Olm from Python: Lisp refuses it a second time
+agree   Megolm from Lisp: the session id
+agree   Megolm from Lisp: Python decrypts message 0
+agree   Megolm from Lisp: Python refuses message 0 changed
+agree   Megolm from Lisp: Python decrypts message 1
+agree   Megolm from Lisp: Python refuses message 1 changed
+agree   Megolm from Lisp: Python decrypts message 2
+agree   Megolm from Lisp: Python refuses message 2 changed
+agree   Megolm from Lisp: the same export at 2
+agree   Megolm from Lisp: Python imports Lisp's export
+agree   Megolm from Python: the session id
+agree   Megolm from Python: Lisp decrypts message 0
+agree   Megolm from Python: Lisp refuses message 0 changed
+agree   Megolm from Python: Lisp decrypts message 1
+agree   Megolm from Python: Lisp refuses message 1 changed
+agree   Megolm from Python: Lisp decrypts message 2
+agree   Megolm from Python: Lisp refuses message 2 changed
+agree   Megolm from Python: Lisp imports Python's export
+agree   pickle: Python reads Lisp's account
+agree   pickle: with the same keys
+agree   pickle: and Lisp reads it back from Python
+agree   pickle: the same Olm message from the same state
+agree   pickle: the same Megolm message from the same state
+agree   pickle: Python decrypts with an inbound group session of Lisp
+agree   SAS: emoji and decimals
+agree   SAS: the MAC, and the MAC in the old wrong base64
+agree   SAS: Python verifies Lisp's MAC
+agree   SAS: Lisp verifies Python's MAC
+agree   SAS: both refuse the MAC of another key
+45 of 45 agree
