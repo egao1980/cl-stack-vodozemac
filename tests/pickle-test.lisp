@@ -63,9 +63,26 @@
     (fails (unpickle :account *libolm-session* key :libolm t)
            'vodozemac-pickle-error :pickle-version)))
 
-(deftest an-old-account-of-libolm
-  (ok (signals (unpickle :account *libolm-old-account* (filled 0 0) :libolm t)
-               'vodozemac-pickle-error)))
+;; What a libolm pickle says of itself is a version, and two kinds share version 1.
+(deftest libolm-pickles-as-every-kind
+  (let ((versions '((:account . 4) (:olm-session . 1) (:group-session . 1)
+                    (:inbound-group-session . 2)))
+        (vectors (cons (list "libolm's own session" 1 :olm-session *libolm-session*
+                             (encode-utf-8 "secret_key"))
+                       (loop for (name version kind text) in (fixture-rows "libolm.tsv")
+                             collect (list name (parse-integer version)
+                                           (intern (string-upcase kind) :keyword) text
+                                           (encode-utf-8 "test only"))))))
+    (ok (= 12 (length vectors)))
+    (loop for (name version true-kind text key) in vectors
+          do (loop for (kind . kind-version) in versions
+                   for expected = (cond ((/= version kind-version) :pickle-version)
+                                        ((eq kind true-kind) :none)
+                                        (t :pickle-format))
+                   do (ok (eq expected
+                              (code-of (lambda ()
+                                         (close-handle (unpickle kind text key :libolm t)))))
+                          (format nil "~A as ~(~A~): ~(~A~)" name kind expected))))))
 
 (deftest an-account-for-libolm-and-back
   (with-handles ((account (make-account)))
@@ -76,3 +93,9 @@
         (ok (equal (mapcar #'cdr (account-one-time-keys account))
                    (mapcar #'cdr (account-one-time-keys copy))))
         (ok (equal (account-sign account "x") (account-sign copy "x")))))))
+
+(deftest an-empty-key-for-libolm
+  (with-handles ((account (make-account)))
+    (fails (pickle-libolm account (filled 0 0)) 'vodozemac-argument-error :argument))
+  (fails (unpickle :account *libolm-old-account* (filled 0 0) :libolm t)
+         'vodozemac-argument-error :argument))

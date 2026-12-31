@@ -34,8 +34,10 @@ Pickle a session again after each use: an old pickle of it would use keys twice.
 (defun unpickle (kind text key &key libolm)
   "The object in TEXT, a string that PICKLE made with the same KEY. KIND is :ACCOUNT,
 :OLM-SESSION, :GROUP-SESSION or :INBOUND-GROUP-SESSION. With LIBOLM, TEXT is a pickle of the
-C library libolm, whose KEY is octets of any length. Such a pickle does not say what it is:
-with the wrong KIND the result can be a useless object instead of an error."
+C library libolm, whose KEY is octets of any length but 0. Such a pickle does not say what it
+is: one that has not the size of a KIND is refused, with the code :PICKLE-VERSION or
+:PICKLE-FORMAT. Do not try one KIND after another all the same: what is read as the wrong
+object would give its secrets away as something to share."
   (check-text 'unpickle "the pickle" text)
   (check-secret 'unpickle "the pickle key" key (if libolm nil 32))
   (destructuring-bind (class function libolm-function)
@@ -49,6 +51,6 @@ with the wrong KIND the result can be a useless object instead of an error."
                                   data data-length key-data key-length new))))))
 
 (defun pickle-libolm (account key)
-  "ACCOUNT as a pickle of the C library libolm, encrypted with KEY, octets of any length."
+  "ACCOUNT as a pickle of the C library libolm, encrypted with KEY, octets of any length but 0."
   (check-secret 'pickle-libolm "the pickle key" key)
   (handle-pickle 'pickle-libolm account 'account #'%account-pickle-libolm key))

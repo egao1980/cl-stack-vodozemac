@@ -10,7 +10,7 @@ and is loaded at ASDF load.
 |--|--|
 | ASDF | `cl-stack-vodozemac` |
 | GHCR | `ghcr.io/egao1980/cl-systems/cl-stack-vodozemac:<vodozemac-ver>.<rev>` |
-| Upstream | vodozemac **0.12.0** from crates.io, unchanged, with `libolm-compat` |
+| Upstream | vodozemac **0.12.0** from crates.io, unchanged, with `libolm-compat` and `low-level-api` |
 | Tracks | [egao1980/cl-stack#1460](https://github.com/egao1980/cl-stack/issues/1460) |
 
 This is the cryptography only. Uploading keys, checking their signatures against
@@ -88,8 +88,10 @@ Every exported name has a docstring.
 
 `(unpickle :account text key :libolm t)` reads what the C library libolm stored,
 for `:account`, `:olm-session`, `:group-session` and `:inbound-group-session`.
-Such a pickle does not say which of them it is, so take care to ask for the right
-one.
+Such a pickle does not say which of them it is. One of another kind is refused by
+its version or its size, but do not lean on that: an object read as the wrong kind
+would hand its secrets out, as a session key to share for one. The key may have any
+length but 0.
 
 Megolm decrypts the same message every time. To notice a replay, a client
 remembers which message index belongs to which event.

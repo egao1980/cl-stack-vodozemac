@@ -8,6 +8,16 @@
   "COUNT octets of VALUE."
   (make-array count :element-type '(unsigned-byte 8) :initial-element value))
 
+(defun fixture-rows (file)
+  "The lists of tab-separated values in the lines of FILE in tests/, comments left out."
+  (with-open-file (stream (asdf:system-relative-pathname "cl-stack-vodozemac"
+                                                         (concatenate 'string "tests/" file)))
+    (loop for line = (read-line stream nil)
+          while line
+          unless (uiop:string-prefix-p "#" line)
+            collect (uiop:split-string (string-right-trim '(#\Return) line)
+                                       :separator '(#\Tab)))))
+
 (defun code-of (function)
   "The code of the VODOZEMAC-ERROR that FUNCTION signals and the type of it, or :NONE."
   (handler-case (progn (funcall function) :none)

@@ -96,11 +96,13 @@ bound to a foreign copy of VALUE."
               name (kind-of value))))
 
 (defun check-secret (operation name value &optional length)
-  "VALUE when it is a vector of octets, of LENGTH when that is given."
+  "VALUE when it is a vector of octets, of LENGTH or, when that is not given, not empty."
   (cond ((or (stringp value) (not (octet-vector-p value)))
          (refuse operation "~A must be a vector of octets, not a ~(~S~)" name (kind-of value)))
         ((and length (/= length (length value)))
          (refuse operation "~A must have ~D octets, not ~D" name length (length value)))
+        ((zerop (length value))
+         (refuse operation "~A must not be empty" name))
         (t value)))
 
 (defun check-number (operation name value limit)

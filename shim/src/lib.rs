@@ -25,6 +25,7 @@ use std::sync::Mutex;
 use vodozemac::{
     Curve25519PublicKey, Curve25519SecretKey, DecodeError, Ed25519PublicKey, Ed25519SecretKey,
     Ed25519Signature, KeyError, KeyId, LibolmPickleError, PickleError, SignatureError,
+    hazmat::Cipher,
     megolm::{
         self, ExportedSessionKey, GroupSession, GroupSessionPickle, InboundGroupSession,
         InboundGroupSessionPickle, MegolmMessage, SessionKey, SessionKeyDecodeError,
@@ -39,7 +40,7 @@ use vodozemac::{
 use zeroize::Zeroizing;
 
 /// Raised by one whenever a signature, a status or a meaning below changes.
-const ABI_VERSION: u32 = 1;
+const ABI_VERSION: u32 = 2;
 
 pub const OK: i32 = 0;
 /// A null pointer, a length that cannot be, a count out of range.
@@ -406,9 +407,58 @@ macro_rules! pickling {
     };
 }
 
-/// Reads a libolm pickle; the key has any length.
+/// The key of a libolm pickle: of any length, but an empty one protects nothing.
+///
+/// # Safety
+/// As for `input`.
+unsafe fn libolm_key<'a>(pointer: *const u8, length: usize) -> Fallible<&'a [u8]> {
+    if length == 0 { Err(ARGUMENT) } else { unsafe { input(pointer, length) } }
+}
+
+/// The layouts of libolm pickles, versions included: for a decrypted pickle, the
+/// size it must have by the counts in it, or none when a count is out of it.
+///
+/// A libolm pickle says its version and not its kind, and vodozemac ignores what
+/// is left over at the end. An Olm session read as a group session then gives a
+/// working one, with a session key made of the secrets of the Olm session. No
+/// size below is one of another kind with the same version.
+mod libolm_size {
+    /// A version, two key pairs (Ed25519 with an expanded secret), one-time keys
+    /// (id, published, pair), at most two fallback keys, the next key id.
+    pub fn account(pickle: &[u8]) -> Option<usize> {
+        let fallback_count = 164 + counted(pickle, 164, 69)?;
+        let fallback_keys = usize::from(*pickle.get(fallback_count)?);
+        (fallback_keys <= 2).then_some(fallback_count + 1 + fallback_keys * 69 + 4)
+    }
+
+    /// A version, a flag, three public keys, the root key; sender chains,
+    /// receiver chains, skipped message keys.
+    pub fn session(pickle: &[u8]) -> Option<usize> {
+        let receivers = 133 + counted(pickle, 133, 100)?;
+        let skipped = receivers + counted(pickle, receivers, 68)?;
+        Some(skipped + counted(pickle, skipped, 68)?)
+    }
+
+    /// A version, a ratchet with its index, a key pair.
+    pub fn group_session(_: &[u8]) -> Option<usize> {
+        Some(4 + 132 + 96)
+    }
+
+    /// A version, two ratchets with their indexes, a public key, a flag.
+    pub fn inbound_group_session(_: &[u8]) -> Option<usize> {
+        Some(4 + 2 * 132 + 32 + 1)
+    }
+
+    /// The size of the array at `start`: a count, and as many items of `item` bytes.
+    fn counted(pickle: &[u8], start: usize, item: usize) -> Option<usize> {
+        let count = pickle.get(start..start + 4)?.try_into().ok()?;
+        usize::try_from(u32::from_be_bytes(count)).ok()?.checked_mul(item)?.checked_add(4)
+    }
+}
+
+/// Reads a libolm pickle, which must have the size that `$size` says.
 macro_rules! libolm_unpickle {
-    ($name:ident, $type:ty) => {
+    ($name:ident, $type:ty, $size:path) => {
         /// # Safety
         /// See the rules at the top.
         #[unsafe(no_mangle)]
@@ -420,10 +470,18 @@ macro_rules! libolm_unpickle {
             out: *mut *mut Handle<$type>,
         ) -> i32 {
             guard(|| {
-                let key = unsafe { input(key, key_len) }?;
+                let key = unsafe { libolm_key(key, key_len) }?;
                 let pickle = unsafe { text(pickle, pickle_len, PICKLE_FORMAT) }?;
+                // This finds the wrong key and the wrong version.
                 let object =
                     <$type>::from_libolm_pickle(pickle, key).map_err(libolm_pickle_error)?;
+                let bytes = vodozemac::base64_decode(pickle).map_err(|_| PICKLE_FORMAT)?;
+                let bytes = Zeroizing::new(
+                    Cipher::new_pickle(key).decrypt_pickle(&bytes).map_err(|_| PICKLE_KEY)?,
+                );
+                if $size(&bytes) != Some(bytes.len()) {
+                    return Err(PICKLE_FORMAT);
+                }
                 unsafe { give(out, object) }
             })
         }
@@ -752,9 +810,9 @@ pub unsafe extern "C" fn vz_account_inbound_session(
 }
 
 pickling!(vz_account_pickle, vz_account_unpickle, Account, AccountPickle);
-libolm_unpickle!(vz_account_unpickle_libolm, Account);
+libolm_unpickle!(vz_account_unpickle_libolm, Account, libolm_size::account);
 
-/// The account as a libolm pickle; the key has any length.
+/// The account as a libolm pickle; the key has any length but 0.
 ///
 /// # Safety
 /// See the rules at the top.
@@ -769,7 +827,7 @@ pub unsafe extern "C" fn vz_account_pickle_libolm(
 ) -> i32 {
     let out = Out { pointer: out, capacity: cap, length: out_len };
     guard(|| {
-        let key = unsafe { input(key, key_len) }?;
+        let key = unsafe { libolm_key(key, key_len) }?;
         unsafe {
             with(account, |account| {
                 out.write(account.to_libolm_pickle(key).map_err(libolm_pickle_error)?.as_bytes())
@@ -785,7 +843,7 @@ getter!(vz_session_id, Session, |session| session.session_id());
 number!(vz_session_has_received_message, Session, u32, |session| session.has_received_message()
     as u32);
 pickling!(vz_session_pickle, vz_session_unpickle, Session, SessionPickle);
-libolm_unpickle!(vz_session_unpickle_libolm, Session);
+libolm_unpickle!(vz_session_unpickle_libolm, Session, libolm_size::session);
 
 /// `message_type` gets 0 for a pre-key message and 1 for a normal one, the
 /// numbers of Matrix. The size asked for is a bound.
@@ -893,7 +951,7 @@ getter!(vz_group_session_key_base64, GroupSession, |session| Zeroizing::new(
 )
 .as_bytes());
 pickling!(vz_group_session_pickle, vz_group_session_unpickle, GroupSession, GroupSessionPickle);
-libolm_unpickle!(vz_group_session_unpickle_libolm, GroupSession);
+libolm_unpickle!(vz_group_session_unpickle_libolm, GroupSession, libolm_size::group_session);
 
 /// The size asked for is a bound.
 ///
@@ -977,7 +1035,11 @@ pickling!(
     InboundGroupSession,
     InboundGroupSessionPickle
 );
-libolm_unpickle!(vz_inbound_group_session_unpickle_libolm, InboundGroupSession);
+libolm_unpickle!(
+    vz_inbound_group_session_unpickle_libolm,
+    InboundGroupSession,
+    libolm_size::inbound_group_session
+);
 
 /// The size asked for is the message's.
 ///
@@ -1338,6 +1400,162 @@ mod tests {
             assert_eq!(vz_account_ed25519_key(std::ptr::null(), out, 8, &mut length), ARGUMENT);
             assert_eq!(vz_version(out, 8, std::ptr::null_mut()), ARGUMENT);
             vz_account_free(std::ptr::null_mut());
+        }
+    }
+
+    // --- libolm pickles
+    //
+    // ../../tests/libolm.tsv has one of each kind and version: name, version, kind,
+    // pickle. `cargo test make_libolm_vectors -- --ignored --nocapture` makes it
+    // anew. They are laid out here after the sources of libolm 3.2 (src/pickle.cpp,
+    // session.cpp, account.cpp, *_group_session.c), not written by libolm.
+
+    const PICKLE_KEY: &[u8] = b"test only";
+    const VECTORS: &str = include_str!("../../tests/libolm.tsv");
+
+    fn decrypted(pickle: &str) -> Vec<u8> {
+        let bytes = vodozemac::base64_decode(pickle).unwrap();
+        Cipher::new_pickle(PICKLE_KEY).decrypt_pickle(&bytes).unwrap()
+    }
+
+    fn encrypted(plaintext: &[u8]) -> String {
+        let cipher = Cipher::new_pickle(PICKLE_KEY);
+        vodozemac::base64_encode(cipher.encrypt_pickle(plaintext))
+    }
+
+    type Unpickle<T> =
+        unsafe extern "C" fn(*const u8, usize, *const u8, usize, *mut *mut Handle<T>) -> i32;
+
+    fn status_of<T>(unpickle: Unpickle<T>, pickle: &str, key: &[u8]) -> i32 {
+        let mut handle = std::ptr::null_mut();
+        let status = unsafe {
+            unpickle(pickle.as_ptr(), pickle.len(), key.as_ptr(), key.len(), &mut handle)
+        };
+        assert_eq!(handle.is_null(), status != OK);
+        unsafe { release(handle) };
+        status
+    }
+
+    /// What reading `pickle` as each kind answers.
+    fn as_every_kind(pickle: &str) -> [(&'static str, u32, i32); 4] {
+        let key = PICKLE_KEY;
+        [
+            ("account", 4, status_of(vz_account_unpickle_libolm, pickle, key)),
+            ("olm-session", 1, status_of(vz_session_unpickle_libolm, pickle, key)),
+            ("group-session", 1, status_of(vz_group_session_unpickle_libolm, pickle, key)),
+            (
+                "inbound-group-session",
+                2,
+                status_of(vz_inbound_group_session_unpickle_libolm, pickle, key),
+            ),
+        ]
+    }
+
+    fn vectors() -> impl Iterator<Item = (&'static str, u32, &'static str, &'static str)> {
+        VECTORS.lines().filter(|line| !line.starts_with('#')).map(|line| {
+            let mut fields = line.split('\t');
+            let mut next = || fields.next().unwrap();
+            (next(), next().parse().unwrap(), next(), next())
+        })
+    }
+
+    #[test]
+    fn a_libolm_pickle_is_read_as_its_own_kind_only() {
+        assert_eq!(vectors().count(), 11);
+        for (name, version, true_kind, pickle) in vectors() {
+            for (kind, kind_version, status) in as_every_kind(pickle) {
+                let expected = match (version == kind_version, kind == true_kind) {
+                    (false, _) => PICKLE_VERSION,
+                    (true, true) => OK,
+                    (true, false) => PICKLE_FORMAT,
+                };
+                assert_eq!(status, expected, "{name} as {kind}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_libolm_pickle_has_its_exact_size() {
+        for (name, version, true_kind, pickle) in vectors() {
+            let plaintext = decrypted(pickle);
+            let (mut longer, mut shorter) = (plaintext.clone(), plaintext);
+            longer.push(0);
+            shorter.pop();
+            for changed in [longer, shorter] {
+                for (kind, kind_version, status) in as_every_kind(&encrypted(&changed)) {
+                    if kind == true_kind && version == kind_version {
+                        assert_eq!(status, PICKLE_FORMAT, "{name}");
+                    }
+                    assert_ne!(status, OK, "{name} as {kind}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_empty_libolm_key_is_refused() {
+        let pickle = Account::new().to_libolm_pickle(b"").unwrap();
+        assert_eq!(status_of(vz_account_unpickle_libolm, &pickle, b""), ARGUMENT);
+        let mut account = std::ptr::null_mut();
+        let (mut buffer, mut length) = ([0; 1024], 0);
+        unsafe {
+            assert_eq!(vz_account_new(&mut account), OK);
+            let (key, out) = (b"".as_ptr(), buffer.as_mut_ptr());
+            let status = vz_account_pickle_libolm(account, key, 0, out, 1024, &mut length);
+            assert_eq!(status, ARGUMENT);
+            vz_account_free(account);
+        }
+    }
+
+    #[test]
+    #[ignore = "makes the test vectors"]
+    fn make_libolm_vectors() {
+        let number = |n: u32| n.to_be_bytes().to_vec();
+        let random = || Ed25519SecretKey::new().to_bytes().to_vec();
+        let mut account = Account::new();
+        let empty = decrypted(&account.to_libolm_pickle(PICKLE_KEY).unwrap());
+        account.generate_one_time_keys(2);
+        account.generate_fallback_key();
+        account.generate_fallback_key();
+        let full = decrypted(&account.to_libolm_pickle(PICKLE_KEY).unwrap());
+
+        // Before the fallback keys come two long-term key pairs and a count of 0.
+        // Version 3 always has two fallback keys, 2 none, and 1 half a signing key.
+        let old = |version, secret: usize, fallback_keys: usize| {
+            let (before, after) = (&empty[4..36 + secret], &empty[100..168]);
+            [&number(version), before, after, &vec![0; fallback_keys * 69], &number(0)].concat()
+        };
+
+        let key = GroupSession::new(megolm::SessionConfig::version_1()).session_key().to_bytes();
+        let ratchet = |index: u32| [&key[5..133], &number(index)].concat();
+        let pair = &empty[4..100];
+        let group = |index| [number(1), ratchet(index), pair.to_vec()].concat();
+        let old_inbound = [number(1), ratchet(0), ratchet(3), pair[..32].to_vec()].concat();
+        let inbound = [&number(2), &old_inbound[4..], &[1]].concat();
+
+        let public = || Account::new().curve25519_key().to_bytes().to_vec();
+        let start = [number(1), vec![1], public(), public(), public(), random()].concat();
+        let chain = [public(), random(), number(1)].concat();
+        let sender = [number(1), public(), random(), random(), number(0)].concat();
+        let receiving = [start.clone(), number(0), number(1), chain.clone(), number(0)].concat();
+        let both = [start, sender, number(1), chain.clone(), number(1), chain].concat();
+
+        println!("# Made by make_libolm_vectors in shim/src/lib.rs. Test keys only: they protect nothing.");
+        for (name, kind, plaintext) in [
+            ("account", "account", empty.clone()),
+            ("account-with-keys", "account", full),
+            ("old-account-3", "account", old(3, 64, 2)),
+            ("old-account-2", "account", old(2, 64, 0)),
+            ("old-account-1", "account", old(1, 32, 0)),
+            ("session-receiving", "olm-session", receiving),
+            ("session-both-ways", "olm-session", both),
+            ("group-session", "group-session", group(0)),
+            ("group-session-later", "group-session", group(0x0100_0000)),
+            ("inbound-group-session", "inbound-group-session", inbound),
+            ("old-inbound-group-session", "inbound-group-session", old_inbound),
+        ] {
+            let version = plaintext[3];
+            println!("{name}\t{version}\t{kind}\t{}", encrypted(&plaintext));
         }
     }
 }
