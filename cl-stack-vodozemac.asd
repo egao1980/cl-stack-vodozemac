@@ -18,6 +18,7 @@
                (:file "keys")
                (:file "olm")
                (:file "megolm")
+               (:file "pickle")
                (:file "sas"))
   :in-order-to ((test-op (test-op "cl-stack-vodozemac/tests")))
   ;; Overlays: lib/<os>-<arch>/ per platform, from the :native-library component.
@@ -33,7 +34,9 @@
                (:file "keys-test")
                (:file "olm-test")
                (:file "megolm-test")
-               (:file "sas-test"))
+               (:file "sas-test")
+               (:file "pickle-test")
+               (:file "handle-test"))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run c)
                       (error "tests failed for ~A" (component-name c)))))
