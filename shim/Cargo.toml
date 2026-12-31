@@ -13,7 +13,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 # From crates.io, unchanged. The package version of cl-stack-vodozemac names this release.
-vodozemac = { version = "=0.12.0", features = ["libolm-compat"] }
+# low-level-api: its pickle cipher, to check the size of a libolm pickle.
+vodozemac = { version = "=0.12.0", features = ["libolm-compat", "low-level-api"] }
 zeroize = "1"
 [profile.release]
 # One object file, small; panics must unwind: the shim catches them at the boundary.

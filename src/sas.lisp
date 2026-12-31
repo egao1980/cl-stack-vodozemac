@@ -13,14 +13,18 @@
 
 (defun establish-sas (sas their-public-key)
   "The ESTABLISHED-SAS of SAS and the public key of the other device. SAS is closed: its key
-is for one exchange. A malformed key leaves it open."
+is for one exchange. A malformed key leaves it open, one that contributes nothing does not."
   (check-text 'establish-sas "the public key" their-public-key)
   (let ((established
-          (with-inputs (((data data-length) their-public-key))
-            (call-for-handle 'establish-sas 'established-sas
-                             (lambda (new)
-                               (with-pointer (pointer sas sas 'establish-sas)
-                                 (%sas-establish pointer data data-length new)))))))
+          (handler-bind ((vodozemac-key-error
+                           (lambda (condition)
+                             (when (eq (vodozemac-error-code condition) :non-contributory-key)
+                               (close-handle sas)))))
+            (with-inputs (((data data-length) their-public-key))
+              (call-for-handle 'establish-sas 'established-sas
+                               (lambda (new)
+                                 (with-pointer (pointer sas sas 'establish-sas)
+                                   (%sas-establish pointer data data-length new))))))))
     (close-handle sas)
     established))
 

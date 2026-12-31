@@ -102,7 +102,9 @@ its one-time keys or its fallback key. Verify the signature of that key first."
 (defun create-inbound-session (account identity-key message)
   "The other end of a session: from the pre-key MESSAGE, a string, that the device with the
 Curve25519 IDENTITY-KEY sent. Returns the OLM-SESSION and the plaintext of MESSAGE, which
-is decrypted by this and cannot be again. ACCOUNT forgets the one-time key."
+is decrypted by this and cannot be again. ACCOUNT forgets the one-time key, also when
+MESSAGE is another encoding of the one that was sent; the two ends can then have different
+session ids."
   (check-text 'create-inbound-session "the identity key" identity-key)
   (check-text 'create-inbound-session "the message" message)
   (cffi:with-foreign-object (new :pointer)
@@ -164,30 +166,33 @@ messages, not pre-key messages."
 
 (defun olm-decrypt (session type message)
   "The plaintext, octets, of MESSAGE, a string, of TYPE, +PRE-KEY-MESSAGE+ or
-+NORMAL-MESSAGE+. A message is decrypted once: its key is gone afterwards. A failure leaves
-SESSION as it was, and offers the restart USE-VALUE."
++NORMAL-MESSAGE+. A message is decrypted once: its key is gone afterwards. One message has
+several encodings, so do not look for a replay by comparing MESSAGE. A failure leaves
+SESSION as it was.
+
+A VODOZEMAC-DECRYPTION-ERROR offers the restart USE-VALUE, to return a placeholder. Anybody
+can cause that error with a forged MESSAGE: what the restart returns is not from the other
+device, and must not look like it."
   (check-text 'olm-decrypt "the message" message)
   (check-number 'olm-decrypt "the type" type +normal-message+)
-  (call-with-decryption-restart
-   (lambda ()
-     (with-inputs (((data data-length) message))
-       (multiple-value-bind (status plaintext)
-           (with-pointer (pointer session olm-session 'olm-decrypt)
-             (call-for-octets (lambda (out capacity length)
-                                (%session-decrypt pointer type data data-length
-                                                  out capacity length))
-                              :size data-length))
-         (check-status 'olm-decrypt status :decrypting t)
-         plaintext)))))
+  (with-inputs (((data data-length) message))
+    (multiple-value-bind (status plaintext)
+        (with-pointer (pointer session olm-session 'olm-decrypt)
+          (call-for-octets (lambda (out capacity length)
+                             (%session-decrypt pointer type data data-length
+                                               out capacity length))
+                           :size data-length))
+      (decrypted 'olm-decrypt status (lambda () plaintext)))))
 
 (defun pre-key-message-info (message)
   "What the pre-key MESSAGE, a string, says in the clear, a plist of strings: :SESSION-ID,
 to find a session that exists already, :IDENTITY-KEY of the sender, :ONE-TIME-KEY and
-:BASE-KEY. Nothing of it is authenticated."
+:BASE-KEY. Nothing of it is authenticated, and a key has more than one encoding: MESSAGE can
+be from a device whose key is not STRING= to :IDENTITY-KEY."
   (check-text 'pre-key-message-info "the message" message)
   (with-inputs (((data data-length) message))
     (let ((text (octets-text (octets-from ('pre-key-message-info) (out capacity length)
-                               (%pre-key-message-info data data-length out capacity length)))))
+                                          (%pre-key-message-info data data-length out capacity length)))))
       (loop for key in '(:session-id :identity-key :one-time-key :base-key)
             for start from 0 by 43
             collect key

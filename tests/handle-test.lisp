@@ -19,6 +19,35 @@
     (ng (handle-open-p first-handle))
     (ng (handle-open-p second-handle))))
 
+(deftest with-handles-refuses-what-is-no-handle
+  (let ((first-handle nil)
+        (entered nil))
+    (fails (with-handles ((a (setf first-handle (make-account)))
+                          (b :no-handle))
+             (setf entered (list a b)))
+           'vodozemac-argument-error :argument)
+    (ng entered)
+    (ng (handle-open-p first-handle)))
+  (fails (close-handle :no-handle) 'vodozemac-argument-error :argument)
+  (fails (handle-open-p nil) 'vodozemac-argument-error :argument))
+
+(deftest bodies-with-declarations
+  (let ((kept nil))
+    (ok (equal '(43 5)
+               (with-handles ((account (make-account))
+                              ((unused more) (values (make-group-session) 5)))
+                 (declare (type account account) (type integer more) (ignore unused))
+                 (setf kept account)
+                 (list (length (account-curve25519-key account)) more))))
+    (ng (handle-open-p kept)))
+  (let ((kept nil))
+    (ok (= 14 (with-wiped-octets ((a (filled 2 3))
+                                  (b (filled 2 4)))
+                (declare (type octets a b))
+                (setf kept a)
+                (+ (reduce #'+ a) (reduce #'+ b)))))
+    (ok (every #'zerop kept))))
+
 (deftest another-kind-of-handle
   (with-handles ((account (make-account)))
     (fails (olm-encrypt account "x") 'vodozemac-argument-error :argument)
@@ -82,3 +111,20 @@
   (trivial-garbage:gc :full t)
   (with-handles ((account (make-account)))
     (ok (= 43 (length (account-ed25519-key account))))))
+
+(deftest a-temporary-handle-is-not-freed-in-use
+  ;; Nothing but the call holds these handles, and the call is long enough for a garbage
+  ;; collection on another thread to fall into it.
+  (let* ((plaintext (filled 2000000 7))
+         (done nil)
+         (collector (concurrency-protocol:make-thread
+                     (lambda ()
+                       ;; The pause lets the other thread run between two collections.
+                       (loop until done
+                             do (trivial-garbage:gc :full t)
+                                (sleep 0.005))))))
+    (unwind-protect
+         (ok (loop repeat 20
+                   always (< 2000000 (length (group-encrypt (make-group-session) plaintext)))))
+      (setf done t)
+      (concurrency-protocol:join-thread collector))))

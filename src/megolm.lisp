@@ -56,21 +56,23 @@ octets, or a string of base64. Nothing proves that the key is the sender's."
 
 (defun group-decrypt (session message)
   "The plaintext, octets, of MESSAGE, a string, and its index. The same message is decrypted
-every time: to notice a replay, remember which index belongs to which event. A failure
-offers the restart USE-VALUE."
+every time: to notice a replay, remember which index belongs to which event. Do not compare
+MESSAGE for that, one message has several encodings.
+
+A VODOZEMAC-DECRYPTION-ERROR offers the restart USE-VALUE, to return a placeholder, with no
+index. Anybody can cause that error with a forged MESSAGE: what the restart returns is not
+from the sender, and must not look like it."
   (check-text 'group-decrypt "the message" message)
-  (call-with-decryption-restart
-   (lambda ()
-     (cffi:with-foreign-object (index :uint32)
-       (with-inputs (((data data-length) message))
-         (multiple-value-bind (status plaintext)
-             (with-pointer (pointer session inbound-group-session 'group-decrypt)
-               (call-for-octets (lambda (out capacity length)
-                                  (%inbound-group-session-decrypt pointer data data-length index
-                                                                  out capacity length))
-                                :size data-length))
-           (check-status 'group-decrypt status :decrypting t)
-           (values plaintext (cffi:mem-ref index :uint32))))))))
+  (cffi:with-foreign-object (index :uint32)
+    (with-inputs (((data data-length) message))
+      (multiple-value-bind (status plaintext)
+          (with-pointer (pointer session inbound-group-session 'group-decrypt)
+            (call-for-octets (lambda (out capacity length)
+                               (%inbound-group-session-decrypt pointer data data-length index
+                                                               out capacity length))
+                             :size data-length))
+        (decrypted 'group-decrypt status
+                   (lambda () (values plaintext (cffi:mem-ref index :uint32))))))))
 
 (defun first-known-index (session)
   "The index of the first message that the INBOUND-GROUP-SESSION SESSION can decrypt."

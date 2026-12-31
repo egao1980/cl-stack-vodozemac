@@ -5,14 +5,9 @@
 
 (defun python-values (name)
   "The value lists of NAME in the fixture, in the order of the file."
-  (with-open-file (stream (asdf:system-relative-pathname "cl-stack-vodozemac"
-                                                         "tests/parity/python.tsv"))
-    (loop for line = (read-line stream nil)
-          while line
-          for fields = (uiop:split-string (string-right-trim '(#\Return) line)
-                                          :separator '(#\Tab))
-          when (equal name (first fields))
-            collect (rest fields))))
+  (loop for (row-name . values) in (fixture-rows "parity/python.tsv")
+        when (equal name row-name)
+          collect values))
 
 (defun python-value (name)
   "The first value of NAME."

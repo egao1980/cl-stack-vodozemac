@@ -3,7 +3,7 @@
 ;;; The C ABI of shim/src/lib.rs, one to one: vz_foo_bar is %FOO-BAR. The rules of
 ;;; every function are at the top of that file.
 
-(defconstant +abi-version+ 1
+(defconstant +abi-version+ 2
   "ABI_VERSION of shim/src/lib.rs.")
 
 (defmacro define-raw (name &rest parameters)

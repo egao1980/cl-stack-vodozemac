@@ -6,7 +6,8 @@ binding of the Rust library vodozemac.
 What goes on the wire is a string of unpadded base64, as Matrix writes it: public
 keys, signatures, messages, session ids, pickles. What is secret is a vector of
 octets: seeds, session keys, pickle keys, plaintexts. A plaintext to encrypt may be
-a string; it is sent as UTF-8. No condition and no printed object shows a secret.
+a string; it is sent as UTF-8. No condition and no printed object shows a secret. A
+backtrace can: a debugger prints the arguments of the frames.
 
 The objects that hold keys are native: close them with CLOSE-HANDLE or
 WITH-HANDLES. They may be used from several threads.")

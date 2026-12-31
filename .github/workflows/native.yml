@@ -1,0 +1,143 @@
+# Build the library for every platform, then load each one and run the Rove suite on
+# it. test.yml runs this alone; publish-oci.yml publishes what passed here.
+name: Native libraries
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  # macOS: self-hosted first, hosted when the Mac is away or for a fork's pull
+  # request (cl-repository#253, #255).
+  route:
+    runs-on: ubuntu-latest
+    outputs:
+      map: ${{ steps.mac.outputs.map }}
+    steps:
+      - id: mac
+        uses: egao1980/cl-repository/.github/actions/macos-runner@main
+        with:
+          mode: ${{ vars.SELF_HOSTED_MACOS }}
+
+  build:
+    needs: route
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest hosted Ubuntu, for the oldest glibc the library asks for.
+          - os: linux
+            arch: amd64
+            runner: ubuntu-22.04
+          - os: linux
+            arch: arm64
+            runner: ubuntu-22.04-arm
+          - os: darwin
+            arch: arm64
+            runner: macos-latest
+          # Intel Macs and Rosetta Lisps: x86_64 cross build on the same runners.
+          - os: darwin
+            arch: amd64
+            runner: macos-latest
+            target: x86_64-apple-darwin
+          - os: windows
+            arch: amd64
+            runner: windows-latest
+
+    name: build ${{ matrix.os }}-${{ matrix.arch }}
+    runs-on: ${{ fromJSON(needs.route.outputs.map)[matrix.runner] || matrix.runner }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: ./.github/actions/rust
+        with:
+          target: ${{ matrix.target }}
+
+      - name: Test the shim
+        if: "!matrix.target"
+        run: cargo test --locked --manifest-path shim/Cargo.toml --target-dir build/cargo-test
+
+      - name: Licence texts are those of the locked crates
+        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        shell: pwsh
+        run: ./scripts/collect-licenses.ps1 -Check
+
+      - name: Build (Unix)
+        if: matrix.os != 'windows'
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: ./scripts/build-vodozemac.sh
+
+      - name: Build (Windows)
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: ./scripts/build-vodozemac.ps1
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: native-${{ matrix.os }}-${{ matrix.arch }}
+          path: lib/${{ matrix.os }}-${{ matrix.arch }}/
+          if-no-files-found: error
+
+  test:
+    needs: [route, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The cl-repository client needs a newer glibc than the library.
+          - platform: linux-amd64
+            runner: ubuntu-24.04
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+          - platform: darwin-arm64
+            runner: macos-latest
+          - platform: darwin-amd64
+            runner: macos-15-intel
+          - platform: windows-amd64
+            runner: windows-latest
+
+    name: test ${{ matrix.platform }}
+    runs-on: ${{ fromJSON(needs.route.outputs.map)[matrix.runner] || matrix.runner }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: The library that was built, not another one
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: native-${{ matrix.platform }}
+          path: lib/${{ matrix.platform }}
+
+      # Homebrew has no SBCL for Intel any more and would compile one, and ECL for
+      # that: over 15 minutes. setup-lisp takes the sbcl it finds on PATH.
+      - name: SBCL for Intel
+        if: matrix.platform == 'darwin-amd64'
+        env:
+          FILE: sbcl-2.6.11-x86-64-darwin-binary.tar.bz2
+          SUM: 0a36235cda042156f57d3bf1b3f2f6e73075c519d2cf39afac261498cd3d60d8
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -O "https://github.com/roswell/sbcl_bin/releases/download/2.6.11/$FILE"
+          echo "$SUM  $FILE" | shasum -a 256 -c -
+          mkdir sbcl-binary
+          tar -xjf "$FILE" -C sbcl-binary --strip-components 1
+          (cd sbcl-binary && INSTALL_ROOT="$RUNNER_TEMP/sbcl" sh install.sh)
+          echo "$RUNNER_TEMP/sbcl/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/sbcl/bin/sbcl" --version
+      - uses: egao1980/cl-repository/.github/actions/setup-lisp@main
+        with:
+          sbcl-version: "2.6.11"
+          roswell-version: "26.02.116"
+
+      - uses: egao1980/cl-repository/.github/actions/ci@main
+        with:
+          phase: install
+          system: cl-stack-vodozemac
+
+      - uses: egao1980/cl-repository/.github/actions/ci@main
+        with:
+          phase: test
+          system: cl-stack-vodozemac
