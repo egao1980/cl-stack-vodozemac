@@ -7,3 +7,5 @@
 *.toml text eol=lf
 *.lock text eol=lf
 LICENSES/** -text
+*.py text eol=lf
+*.tsv text eol=lf

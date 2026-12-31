@@ -1,0 +1,16 @@
+cl-stack-vodozemac
+Copyright (c) 2026 Nikolai Matiushev. MIT licence, see LICENSE.
+
+The native library (vodozemac_shim) has these compiled in:
+
+- vodozemac 0.12.0, https://github.com/matrix-org/vodozemac, Apache-2.0,
+  unchanged, from crates.io.
+- The crates it depends on: LICENSES/CRATES.tsv lists each with its version and
+  licence, LICENSES/crates/ has the licence files they ship. Where a crate offers
+  a choice of licences, any of them may be used.
+- matrix-pickle, Apache-2.0, ships no licence file. The text of that licence is
+  in LICENSES/crates/vodozemac-LICENSE.
+- The standard library of Rust: LICENSES/rust/COPYRIGHT-library.html.
+
+Some test vectors under tests/ are from libolm,
+https://gitlab.matrix.org/matrix-org/olm, Apache-2.0.
