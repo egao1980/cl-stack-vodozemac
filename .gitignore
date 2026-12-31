@@ -1,0 +1,14 @@
+/build/
+/lib/
+/native/
+/shim/target/
+*.fasl
+.qlot/
+cl-repo.lock
+.cl-repository/
+.team-solve/
+*.dx64fsl
+*.lx64fsl
+*.wx64fsl
+.DS_Store
+.cl-repo-own-overlay.sexp
