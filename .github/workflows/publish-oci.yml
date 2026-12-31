@@ -1,5 +1,5 @@
-# Build the shim, vodozemac compiled in, for every platform and publish with the
-# cl-repository reusable workflow.
+# Build the shim, vodozemac compiled in, for every platform, test each library, and
+# publish them with the cl-repository reusable workflow.
 name: Publish OCI Package
 
 on:
@@ -17,24 +17,12 @@ on:
         default: "ghcr.io"
 
 jobs:
-  # macOS: self-hosted first, hosted when the Mac is away or for a fork's pull
-  # request (cl-repository#253, #255).
-  route:
-    runs-on: ubuntu-latest
-    outputs:
-      map: ${{ steps.mac.outputs.map }}
-    steps:
-      - id: mac
-        uses: egao1980/cl-repository/.github/actions/macos-runner@main
-        with:
-          mode: ${{ vars.SELF_HOSTED_MACOS }}
-
   resolve-version:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.ver.outputs.version }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - id: ver
         shell: bash
         env:
@@ -53,58 +41,17 @@ jobs:
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "package version=$V"
 
-  build:
-    needs: [route, resolve-version]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # The oldest hosted Ubuntu, for the oldest glibc the library asks for.
-          - os: linux
-            arch: amd64
-            runner: ubuntu-22.04
-          - os: linux
-            arch: arm64
-            runner: ubuntu-22.04-arm
-          - os: darwin
-            arch: arm64
-            runner: macos-latest
-          # Intel Macs and Rosetta Lisps: x86_64 cross build on the same runners.
-          - os: darwin
-            arch: amd64
-            runner: macos-latest
-            target: x86_64-apple-darwin
-          - os: windows
-            arch: amd64
-            runner: windows-latest
-
-    runs-on: ${{ fromJSON(needs.route.outputs.map)[matrix.runner] || matrix.runner }}
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: ./.github/actions/rust
-        with:
-          target: ${{ matrix.target }}
-
-      - name: Build (Unix)
-        if: matrix.os != 'windows'
-        env:
-          TARGET_ARCH: ${{ matrix.arch }}
-        run: ./scripts/build-vodozemac.sh
-
-      - name: Build (Windows)
-        if: matrix.os == 'windows'
-        shell: pwsh
-        run: ./scripts/build-vodozemac.ps1
-
-      - uses: actions/upload-artifact@v6
-        with:
-          name: native-${{ matrix.os }}-${{ matrix.arch }}
-          path: lib/${{ matrix.os }}-${{ matrix.arch }}/
-          if-no-files-found: error
+  # Builds each library, loads it and runs the suite on it. A failure on one
+  # platform publishes nothing.
+  native:
+    needs: resolve-version
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/native.yml
 
   publish:
-    needs: [build, resolve-version]
+    needs: [native, resolve-version]
     permissions:
       contents: read
       packages: write
@@ -116,8 +63,8 @@ jobs:
       source-paths: |
         cl-stack-vodozemac.asd
         src
+        tests
         LICENSE
         README.md
         NOTICE
         LICENSES
-    secrets: inherit
