@@ -111,6 +111,22 @@ jobs:
           name: native-${{ matrix.platform }}
           path: lib/${{ matrix.platform }}
 
+      # Homebrew has no SBCL for Intel any more and would compile one, and ECL for
+      # that: over 15 minutes. setup-lisp takes the sbcl it finds on PATH.
+      - name: SBCL for Intel
+        if: matrix.platform == 'darwin-amd64'
+        env:
+          FILE: sbcl-2.6.11-x86-64-darwin-binary.tar.bz2
+          SUM: 0a36235cda042156f57d3bf1b3f2f6e73075c519d2cf39afac261498cd3d60d8
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -O "https://github.com/roswell/sbcl_bin/releases/download/2.6.11/$FILE"
+          echo "$SUM  $FILE" | shasum -a 256 -c -
+          mkdir sbcl-binary
+          tar -xjf "$FILE" -C sbcl-binary --strip-components 1
+          (cd sbcl-binary && INSTALL_ROOT="$RUNNER_TEMP/sbcl" sh install.sh)
+          echo "$RUNNER_TEMP/sbcl/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/sbcl/bin/sbcl" --version
       - uses: egao1980/cl-repository/.github/actions/setup-lisp@main
         with:
           sbcl-version: "2.6.11"
