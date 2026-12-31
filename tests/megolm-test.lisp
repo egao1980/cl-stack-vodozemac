@@ -1,14 +1,5 @@
 (in-package #:cl-stack-vodozemac/tests)
 
-(defun call-with-group (function)
-  (with-handles ((sender (make-group-session))
-                 (receiver (make-inbound-group-session (group-session-key sender))))
-    (funcall function sender receiver)))
-
-(defmacro with-group ((sender receiver) &body body)
-  "Run BODY with the two ends of a new group session."
-  `(call-with-group (lambda (,sender ,receiver) ,@body)))
-
 (deftest megolm-round-trip
   (with-group (sender receiver)
     (ok (equal (session-id sender) (session-id receiver)))
@@ -111,3 +102,14 @@
     (fails (group-decrypt receiver "") 'vodozemac-message-error :message-format)
     (fails (group-encrypt receiver "x") 'vodozemac-argument-error :argument)
     (fails (group-encrypt sender :x) 'vodozemac-argument-error :argument)))
+
+;; See one-message-in-several-encodings.
+(deftest one-group-message-in-several-encodings
+  (with-group (sender receiver)
+    (let* ((message (group-encrypt sender "x"))
+           ;; The version, then the tag of the index: field 1, now 5.
+           (other (change-octet message 1 (constantly #x28))))
+      (ng (equal message other))
+      (multiple-value-bind (plaintext index) (group-decrypt receiver other)
+        (ok (equal "x" (text plaintext)))
+        (ok (= 0 index))))))

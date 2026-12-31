@@ -21,7 +21,7 @@
   '("uv" "run" "--no-project" "--with" "vodozemac==0.10.0" "python"))
 
 (defun peer (command &rest arguments)
-  "The values that Python answers to COMMAND, a list of strings, or :REFUSED."
+  "The values that Python answers to COMMAND, a list of strings, or (:REFUSED type text)."
   (let ((out (process-protocol:stdin *peer*)))
     (format out "~A~{~C~A~}~%" command
             (loop for argument in arguments collect #\Tab collect argument))
@@ -29,16 +29,34 @@
   (let* ((line (or (read-line (process-protocol:stdout *peer*) nil)
                    (error "peer.py ended at ~A" command)))
          (fields (uiop:split-string (string-right-trim '(#\Return) line) :separator '(#\Tab))))
-    (if (equal "ok" (first fields)) (rest fields) :refused)))
+    (if (equal "ok" (first fields)) (rest fields) (cons :refused (rest fields)))))
 
 (defun to-wire (text)
   "The unpadded base64 of the UTF-8 of TEXT."
   (string-right-trim "=" (encoding-protocol:encode (encoding-protocol:encode-utf-8 text)
                                                    :encoding :base64)))
 
-(defun refused-p (function)
+(defun refusal (function)
+  "The code of the VODOZEMAC-ERROR that FUNCTION signals, or NIL."
   (handler-case (progn (funcall function) nil)
-    (vodozemac-error () t)))
+    (vodozemac-error (condition) (vodozemac-error-code condition))))
+
+(defparameter *python-refusals*
+  '((:mac "OlmDecryptionException" "invalid MAC")
+    (:missing-message-key "OlmDecryptionException" "message key with the given key")
+    (:signature "MegolmDecryptionException" "signature on the message was invalid")
+    (:signature "SignatureException" "signature was invalid")
+    (:mac "SasException" "MAC"))
+  "(code type words): how Python says what this binding says with a code.")
+
+(defun python-refusal (answer)
+  "The code for ANSWER of PEER, or ANSWER when it is no refusal or for another reason, such
+as an error in peer.py."
+  (or (and (eq :refused (first answer))
+           (loop for (code type words) in *python-refusals*
+                 when (and (equal type (second answer)) (search words (third answer)))
+                   return code))
+      answer))
 
 (defun changed (text)
   "TEXT, base64, with another character near its end."
@@ -62,32 +80,33 @@
     (let ((signature (account-sign account "text ✓")))
       (agree "Python verifies a signature by Lisp" '("true")
              (peer "verify" (account-ed25519-key account) (to-wire "text ✓") signature))
-      (agree "both refuse it for another text" '(t :refused)
-             (list (refused-p (lambda ()
-                                (ed25519-verify (account-ed25519-key account) "other" signature)))
-                   (peer "verify" (account-ed25519-key account) (to-wire "other") signature))))))
+      (agree "both refuse it for another text" '(:signature :signature)
+             (list (refusal (lambda ()
+                              (ed25519-verify (account-ed25519-key account) "other" signature)))
+                   (python-refusal (peer "verify" (account-ed25519-key account)
+                                         (to-wire "other") signature)))))))
 
 (defun lisp-to-python (who session peer-session text)
   "Lisp encrypts, Python decrypts; a changed copy first, a second copy after."
   (multiple-value-bind (type body) (olm-encrypt session text)
     (let ((type (princ-to-string type)))
-      (agree (format nil "~A: Python refuses a changed message" who) :refused
-             (peer "decrypt" peer-session type (changed body)))
+      (agree (format nil "~A: Python refuses a changed message" who) :mac
+             (python-refusal (peer "decrypt" peer-session type (changed body))))
       (agree (format nil "~A: Python decrypts type ~A" who type) (list (to-wire text))
              (peer "decrypt" peer-session type body))
-      (agree (format nil "~A: Python refuses it a second time" who) :refused
-             (peer "decrypt" peer-session type body)))))
+      (agree (format nil "~A: Python refuses it a second time" who) :missing-message-key
+             (python-refusal (peer "decrypt" peer-session type body))))))
 
 (defun python-to-lisp (who session peer-session text)
   "Python encrypts, Lisp decrypts; a changed copy first, a second copy after."
   (destructuring-bind (type body) (peer "encrypt" peer-session (to-wire text))
     (let ((number (parse-integer type)))
-      (agree (format nil "~A: Lisp refuses a changed message" who) t
-             (refused-p (lambda () (olm-decrypt session number (changed body)))))
+      (agree (format nil "~A: Lisp refuses a changed message" who) :mac
+             (refusal (lambda () (olm-decrypt session number (changed body)))))
       (agree (format nil "~A: Lisp decrypts type ~A" who type)
              (encoding-protocol:encode-utf-8 text) (olm-decrypt session number body))
-      (agree (format nil "~A: Lisp refuses it a second time" who) t
-             (refused-p (lambda () (olm-decrypt session number body)))))))
+      (agree (format nil "~A: Lisp refuses it a second time" who) :missing-message-key
+             (refusal (lambda () (olm-decrypt session number body)))))))
 
 (defun check-olm-from-lisp (account their-key their-one-time-key)
   (with-handles ((session (create-outbound-session account their-key their-one-time-key)))
@@ -129,8 +148,9 @@
           do (agree (format nil "Megolm from Lisp: Python decrypts message ~D" index)
                     (list (to-wire text) (princ-to-string index))
                     (peer "group_decrypt" "from-lisp" message))
-             (agree (format nil "Megolm from Lisp: Python refuses message ~D changed" index) :refused
-                    (peer "group_decrypt" "from-lisp" (changed message))))
+             (agree (format nil "Megolm from Lisp: Python refuses message ~D changed" index)
+                    :signature
+                    (python-refusal (peer "group_decrypt" "from-lisp" (changed message)))))
     (agree "Megolm from Lisp: the same export at 2"
            (list (export-inbound-group-session own :index 2 :base64 t))
            (peer "export" "from-lisp" "2"))
@@ -148,8 +168,9 @@
             do (agree (format nil "Megolm from Python: Lisp decrypts message ~D" index)
                       (list (encoding-protocol:encode-utf-8 text) index)
                       (multiple-value-list (group-decrypt receiver message)))
-               (agree (format nil "Megolm from Python: Lisp refuses message ~D changed" index) t
-                      (refused-p (lambda () (group-decrypt receiver (changed message))))))
+               (agree (format nil "Megolm from Python: Lisp refuses message ~D changed" index)
+                      :signature
+                      (refusal (lambda () (group-decrypt receiver (changed message))))))
       (peer "receive" "python-own" key)
       (with-handles ((imported (import-inbound-group-session
                                 (first (peer "export" "python-own" "2")))))
@@ -210,10 +231,11 @@
              (peer "verify_mac" "sas" "a key" info (sas-mac sas "a key" info)))
       (agree "SAS: Lisp verifies Python's MAC" t
              (verify-sas-mac sas "a key" info (first (peer "mac" "sas" "a key" info))))
-      (agree "SAS: both refuse the MAC of another key" '(t :refused)
-             (list (refused-p (lambda ()
-                                (verify-sas-mac sas "another" info (sas-mac sas "a key" info))))
-                   (peer "verify_mac" "sas" "another" info (sas-mac sas "a key" info)))))))
+      (agree "SAS: both refuse the MAC of another key" '(:mac :mac)
+             (list (refusal (lambda ()
+                              (verify-sas-mac sas "another" info (sas-mac sas "a key" info))))
+                   (python-refusal (peer "verify_mac" "sas" "another" info
+                                         (sas-mac sas "a key" info))))))))
 
 (defun run-parity ()
   "Run every check against peer.py and print the count. True when all agree."
@@ -225,7 +247,8 @@
                   :external-format :utf-8)))
     (unwind-protect
          (progn
-           (format t "Lisp: vodozemac ~A. Python: vodozemac 0.10.0.~%" (vodozemac-version))
+           (format t "Lisp: vodozemac ~A. Python: vodozemac ~A.~%"
+                   (vodozemac-version) (first (peer "version")))
            (check-signatures)
            (check-olm)
            (check-megolm-from-lisp)

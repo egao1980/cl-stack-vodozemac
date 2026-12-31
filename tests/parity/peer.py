@@ -13,6 +13,7 @@ All keys made here are for tests only. They protect nothing.
 """
 
 import base64
+import importlib.metadata
 import sys
 
 import vodozemac as v
@@ -81,6 +82,9 @@ def make():
 class Peer:
     def __init__(self):
         self.objects = {}
+
+    def version(self):
+        return (importlib.metadata.version("vodozemac"),)
 
     def account(self, name):
         account = self.objects[name] = v.Account()
@@ -175,7 +179,7 @@ def serve():
         try:
             answer = "ok\t" + "\t".join(getattr(peer, command)(*arguments))
         except ValueError as error:  # every vodozemac exception is one
-            answer = "refused\t" + type(error).__name__
+            answer = "refused\t" + type(error).__name__ + "\t" + " ".join(str(error).split())
         print(answer, flush=True)
 
 

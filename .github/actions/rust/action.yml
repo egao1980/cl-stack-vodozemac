@@ -11,6 +11,7 @@ runs:
     - shell: bash
       env:
         TOOLCHAIN: "1.101.0"
+        RUSTUP: "1.29.4"
         TARGET: ${{ inputs.target }}
       run: |
         temp="$RUNNER_TEMP"
@@ -18,13 +19,14 @@ runs:
         export RUSTUP_HOME="$temp/rustup" CARGO_HOME="$temp/cargo"
         if ! command -v rustup >/dev/null; then
           case "$(uname -sm)" in
-            "Darwin arm64") host=aarch64-apple-darwin ;;
-            "Darwin x86_64") host=x86_64-apple-darwin ;;
-            "Linux aarch64") host=aarch64-unknown-linux-gnu ;;
-            "Linux x86_64") host=x86_64-unknown-linux-gnu ;;
+            "Darwin arm64") host=aarch64-apple-darwin sum=217d1f3386b158fa54c14e234bf59b060abfb955d511e2603e94ace0467796f8 ;;
+            "Darwin x86_64") host=x86_64-apple-darwin sum=f97e49b1b02ec47930267463c8f1167971e1cef8b664ef98eabb891cdd420d40 ;;
+            "Linux aarch64") host=aarch64-unknown-linux-gnu sum=62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125 ;;
+            "Linux x86_64") host=x86_64-unknown-linux-gnu sum=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13 ;;
             *) echo "no rustup, and no rustup-init for $(uname -sm)" >&2; exit 1 ;;
           esac
-          curl -fsSL --retry 3 -o "$temp/rustup-init" "https://static.rust-lang.org/rustup/dist/$host/rustup-init"
+          curl -fsSL --retry 3 -o "$temp/rustup-init" "https://static.rust-lang.org/rustup/archive/$RUSTUP/$host/rustup-init"
+          echo "$sum  $temp/rustup-init" | shasum -a 256 -c -
           chmod +x "$temp/rustup-init"
           "$temp/rustup-init" -y --no-modify-path --profile minimal --default-toolchain none
           export PATH="$CARGO_HOME/bin:$PATH"

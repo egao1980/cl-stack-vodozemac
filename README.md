@@ -93,13 +93,27 @@ its version or its size, but do not lean on that: an object read as the wrong ki
 would hand its secrets out, as a session key to share for one. The key may have any
 length but 0.
 
+### Replays and equal messages
+
 Megolm decrypts the same message every time. To notice a replay, a client
 remembers which message index belongs to which event.
+
+Never compare messages as text for that, Olm ones included. vodozemac accepts
+several encodings of one message, which anybody on the way can make from it:
+
+- The identity key in a pre-key message has an unused bit. So the `:identity-key`
+  of `pre-key-message-info` need not be `string=` to the key that
+  `create-inbound-session` accepts, and the two ends can have different session ids.
+- A message whose encoding was changed so counts as the message: it uses up the
+  message key, and a pre-key message the one-time key. The original then fails.
 
 ### Conditions
 
 All are `vodozemac-error`s, with `vodozemac-error-operation` and
 `vodozemac-error-code`, a keyword. None holds a key, a plaintext or an argument.
+
+A backtrace does: SBCL prints the arguments of each frame, octets included. Do not
+log backtraces of code that passes secrets, or keep them out of its arguments.
 
 | Condition | When |
 |--|--|
@@ -113,8 +127,10 @@ All are `vodozemac-error`s, with `vodozemac-error-operation` and
 | `vodozemac-pickle-error` | Another key, changed text, or not such a pickle |
 | `vodozemac-internal-error` | A panic in the library; close the handle |
 
-A failed decryption leaves the session as it was. `olm-decrypt` and
-`group-decrypt` offer the restart `use-value`, for a placeholder.
+A failed decryption leaves the session as it was. With a `vodozemac-decryption-error`,
+and no other, `olm-decrypt` and `group-decrypt` offer the restart `use-value`, for a
+placeholder. A forged message causes that error too, so what the restart returns must
+not look like something the sender wrote.
 
 ## The native library
 
@@ -141,8 +157,17 @@ cargo test --locked --manifest-path shim/Cargo.toml
 cl-repo test --system cl-stack-vodozemac
 ```
 
-The binding is also checked against the Python package vodozemac, both ways: see
-[tests/parity/](tests/parity/README.md).
+The answers come from RFC 8032 and RFC 7748, and from the tests of libolm. The
+binding is also checked against the Python package vodozemac, both ways: see
+[tests/parity/](tests/parity/README.md). That is the same Rust code, so it shows
+that data is handed over correctly and that versions understand each other, not
+that the cryptography is right.
+
+`tests/libolm.tsv` has a libolm pickle of each kind and version, laid out by
+`shim/src/lib.rs` after libolm's sources.
+
+Every published library is loaded and tested before the upload, on its own
+platform: `.github/workflows/native.yml`.
 
 ## Licence
 

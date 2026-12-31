@@ -16,15 +16,28 @@ moves objects may have left copies: this shortens the life of a secret, it does 
 prove its end."
   (fill octets 0))
 
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun body-with-variables (variables body)
+    "The form that runs BODY, whose declarations may be about VARIABLES, bound outside."
+    (let ((declarations (loop while (typep (first body) '(cons (eql declare)))
+                              collect (pop body))))
+      (if declarations
+          `(let ,(loop for variable in variables collect (list variable variable))
+             ,@declarations
+             ,@body)
+          `(progn ,@body)))))
+
 (defmacro with-wiped-octets (bindings &body body)
-  "Run BODY with each VAR of BINDINGS, a list of (VAR FORM), bound to the octets that
-FORM returns, and wipe them on any exit."
-  (if (null bindings)
-      `(progn ,@body)
-      (destructuring-bind ((var form) &rest more) bindings
-        `(let ((,var ,form))
-           (unwind-protect (with-wiped-octets ,more ,@body)
-             (wipe-octets ,var))))))
+  "Run BODY with each VAR of BINDINGS, a list of (VAR FORM), bound in order to the octets
+that FORM returns, and wipe them on any exit."
+  (labels ((expand (more)
+             (if (null more)
+                 (body-with-variables (mapcar #'first bindings) body)
+                 (destructuring-bind (var form) (first more)
+                   `(let ((,var ,form))
+                      (unwind-protect ,(expand (rest more))
+                        (wipe-octets ,var)))))))
+    (expand bindings)))
 
 (defun wipe-foreign (pointer count)
   "Overwrite COUNT bytes at POINTER with zeros."
@@ -166,9 +179,15 @@ fallback key."))
     (trivial-garbage:finalize handle (lambda () (funcall free pointer)))
     handle))
 
+(defun check-handle (operation value)
+  "VALUE when it is a handle."
+  (if (typep value 'handle)
+      value
+      (refuse operation "a handle is needed, not a ~(~S~)" (kind-of value))))
+
 (defun close-handle (handle)
   "Free the native object of HANDLE. Returns T, or NIL when it was closed already."
-  (check-type handle handle)
+  (check-handle 'close-handle handle)
   (concurrency-protocol:with-lock ((handle-lock handle))
     (let ((pointer (shiftf (handle-pointer handle) nil)))
       (when pointer
@@ -178,23 +197,26 @@ fallback key."))
 
 (defun handle-open-p (handle)
   "True until HANDLE is closed."
-  (check-type handle handle)
+  (check-handle 'handle-open-p handle)
   (and (handle-pointer handle) t))
 
 (defmacro with-handles (bindings &body body)
   "Run BODY with the variables of BINDINGS bound in order, and close their handles on
 any exit, last first. A binding is (VAR FORM), or ((VAR MORE...) FORM) for a form with
 several values, of which the first is the handle."
-  (if (null bindings)
-      `(progn ,@body)
-      (destructuring-bind ((variables form) &rest more) bindings
-        (let ((variables (if (listp variables) variables (list variables)))
-              (handle (gensym "HANDLE")))
-          `(multiple-value-bind ,variables ,form
-             ;; BODY may set the variable
-             (let ((,handle ,(first variables)))
-               (unwind-protect (with-handles ,more ,@body)
-                 (close-handle ,handle))))))))
+  (let ((bindings (loop for (variables form) in bindings
+                        collect (list (if (listp variables) variables (list variables)) form))))
+    (labels ((expand (more)
+               (if (null more)
+                   (body-with-variables (loop for (variables) in bindings append variables) body)
+                   (destructuring-bind (variables form) (first more)
+                     (let ((handle (gensym "HANDLE")))
+                       `(multiple-value-bind ,variables ,form
+                          ;; BODY may set the variable
+                          (let ((,handle (check-handle 'with-handles ,(first variables))))
+                            (unwind-protect ,(expand (rest more))
+                              (close-handle ,handle)))))))))
+      (expand bindings))))
 
 (declaim (notinline keep-alive))
 
@@ -229,8 +251,9 @@ handle that is not of CLASS never reaches the library."
 ;;; --- calls
 
 (defun check-status (operation status &rest options)
+  "Signal the STATUS-CONDITION of STATUS unless it is 0."
   (unless (zerop status)
-    (apply #'fail operation status options)))
+    (error (apply #'status-condition operation status options))))
 
 (defun call-for-octets (function &key (size 256))
   "Call FUNCTION with a buffer, its capacity and a pointer to the length, once more with
@@ -288,16 +311,24 @@ about HANDLE."
     (check-status operation (funcall function new))
     (own class (cffi:mem-ref new :pointer))))
 
-(defun call-with-decryption-restart (function)
-  "Call FUNCTION with the restart USE-VALUE, for a decryption that fails."
-  (restart-case (funcall function)
-    (use-value (value)
-      :report "Return another value in place of the plaintext."
-      :interactive (lambda ()
-                     (format *query-io* "Value: ")
-                     (force-output *query-io*)
-                     (list (read *query-io*)))
-      value)))
+(defun decrypted (operation status function)
+  "What FUNCTION returns after a decryption that ended with STATUS 0. Otherwise the condition
+of STATUS, with the restart USE-VALUE when it is a VODOZEMAC-DECRYPTION-ERROR: its value is
+returned in place of the plaintext. Not for a closed handle or malformed text, so that a
+handler for all errors cannot turn those into a message."
+  (if (zerop status)
+      (funcall function)
+      (let ((condition (status-condition operation status :decrypting t)))
+        (if (typep condition 'vodozemac-decryption-error)
+            (restart-case (error condition)
+              (use-value (value)
+                :report "Return another value in place of the plaintext."
+                :interactive (lambda ()
+                               (format *query-io* "Value: ")
+                               (force-output *query-io*)
+                               (list (read *query-io*)))
+                value))
+            (error condition)))))
 
 (defun vodozemac-version ()
   "The version of vodozemac in the native library, a string such as \"0.12.0\"."

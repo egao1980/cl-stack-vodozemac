@@ -103,17 +103,17 @@ now on."))
   (or (fourth (find code *statuses* :key #'second))
       (if (eq code :closed) "the handle is closed" "unknown status")))
 
-(defun fail (operation status &key decrypting)
-  "Signal the condition of STATUS for OPERATION. While DECRYPTING, a signature or MAC
-that does not match is a VODOZEMAC-DECRYPTION-ERROR like the other reasons."
+(defun status-condition (operation status &key decrypting)
+  "The condition of STATUS for OPERATION. While DECRYPTING, a signature or MAC that does
+not match is a VODOZEMAC-DECRYPTION-ERROR like the other reasons."
   (destructuring-bind (code class)
       (if (<= 1 status (length *statuses*))
           (subseq (svref *statuses* (1- status)) 1 3)
           '(:unknown vodozemac-internal-error))
-    (error (if (and decrypting (eq class 'vodozemac-verification-error))
-               'vodozemac-decryption-error
-               class)
-           :operation operation :code code)))
+    (make-condition (if (and decrypting (eq class 'vodozemac-verification-error))
+                        'vodozemac-decryption-error
+                        class)
+                    :operation operation :code code)))
 
 (defun refuse (operation control &rest arguments)
   "Signal the VODOZEMAC-ARGUMENT-ERROR of OPERATION. ARGUMENTS must hold no secret."

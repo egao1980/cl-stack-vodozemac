@@ -42,6 +42,11 @@
       (fails (pickle account "a string of thirty-two characters")
              'vodozemac-argument-error :argument))))
 
+(deftest what-has-no-pickle
+  (with-handles ((sas (make-sas)))
+    (fails (pickle sas *pickle-key*) 'vodozemac-argument-error :argument))
+  (fails (pickle :account *pickle-key*) 'vodozemac-argument-error :argument))
+
 ;;; libolm
 
 ;; tests/test_session.cpp of libolm (Apache-2.0), "V1 session pickle".

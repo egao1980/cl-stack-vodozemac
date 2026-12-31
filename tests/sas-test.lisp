@@ -67,4 +67,5 @@
     (with-handles ((sas (make-sas)))
       (let ((zero (make-string 43 :initial-element #\A)))
         (fails (establish-sas sas zero) 'vodozemac-key-error :non-contributory-key)
-        (fails (establish-sas sas zero) 'vodozemac-closed-error :sas-used)))))
+        (ng (handle-open-p sas))
+        (fails (establish-sas sas zero) 'vodozemac-closed-error :closed)))))

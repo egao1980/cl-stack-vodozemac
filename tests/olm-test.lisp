@@ -71,6 +71,28 @@
                      (olm-decrypt inbound type message))))
         (ok (eq :unreadable value))))))
 
+(deftest use-value-is-for-decryption-failures-only
+  (flet ((offers (expected code function)
+           (ok (equal (list expected code) (multiple-value-list (use-value-offered-p function)))
+               (format nil "~(~A~)" code))))
+    (with-sessions (alice bob outbound inbound)
+      (multiple-value-bind (type message) (olm-encrypt outbound "x")
+        (offers t :mac (lambda ()
+                         (olm-decrypt inbound type (changed message (- (length message) 4)))))
+        (offers nil :message-format (lambda () (olm-decrypt inbound type "%")))
+        (offers nil :argument (lambda () (olm-decrypt outbound 2 message)))
+        (close-handle inbound)
+        (offers nil :closed (lambda () (olm-decrypt inbound type message)))))
+    (with-group (sender receiver)
+      (let ((message (group-encrypt sender "x")))
+        (offers t :signature (lambda ()
+                               (group-decrypt receiver
+                                              (changed message (- (length message) 4)))))
+        (offers nil :message-format (lambda () (group-decrypt receiver "")))
+        (offers nil :argument (lambda () (group-decrypt sender message)))
+        (close-handle receiver)
+        (offers nil :closed (lambda () (group-decrypt receiver message)))))))
+
 (deftest inbound-session-refusals
   (with-handles ((alice (make-account))
                  (bob (make-account))
@@ -93,6 +115,34 @@
         (ok (= 0 (account-stored-one-time-key-count bob)))
         (fails (create-inbound-session bob alice-key message)
                'vodozemac-session-error :missing-one-time-key)))))
+
+;; vodozemac checks what a message means, not how it is written. These tests hold that still:
+;; a change of it is news for whoever compares messages as text.
+(deftest one-message-in-several-encodings
+  (with-handles ((alice (make-account))
+                 (bob (make-account))
+                 (outbound (create-outbound-session alice (account-curve25519-key bob)
+                                                    (one-time-key bob))))
+    (testing "the unused top bit of the identity key in a pre-key message"
+      ;; The version, the one-time key and the base key with their tags, a tag, the key.
+      (let* ((message (nth-value 1 (olm-encrypt outbound "hello")))
+             (other (change-octet message (+ 1 34 34 2 31) (lambda (octet) (logxor octet 128))))
+             (alice-key (account-curve25519-key alice)))
+        (ng (equal alice-key (getf (pre-key-message-info other) :identity-key)))
+        (with-handles (((inbound plaintext) (create-inbound-session bob alice-key other)))
+          (ok (equal "hello" (text plaintext)))
+          (ok (= 0 (account-stored-one-time-key-count bob)) "it uses the one-time key up")
+          (ng (equal (session-id outbound) (session-id inbound))
+              "the ends have different session ids")
+          (testing "the tag of a message index of 0"
+            (multiple-value-bind (type answer) (olm-encrypt inbound "answer")
+              (ok (= type +normal-message+))
+              ;; The version, the ratchet key with its tag, the tag of the index: field 2, now 5.
+              (let ((other (change-octet answer (+ 1 34) (constantly #x28))))
+                (ng (equal answer other))
+                (ok (equal "answer" (text (olm-decrypt outbound type other))))
+                (fails (olm-decrypt outbound type answer)
+                       'vodozemac-decryption-error :missing-message-key)))))))))
 
 (deftest one-time-keys
   (with-handles ((account (make-account)))

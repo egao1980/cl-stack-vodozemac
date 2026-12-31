@@ -14,6 +14,8 @@ random ones, or derived from a passphrase with a proper function for that. UNPIC
 Pickle a session again after each use: an old pickle of it would use keys twice.")
   (:method :before ((handle handle) key)
     (check-secret 'pickle "the pickle key" key 32))
+  (:method (handle key)
+    (refuse 'pickle "only an account or a session has a pickle, not a ~(~S~)" (kind-of handle)))
   (:method ((account account) key)
     (handle-pickle 'pickle account 'account #'%account-pickle key))
   (:method ((session olm-session) key)

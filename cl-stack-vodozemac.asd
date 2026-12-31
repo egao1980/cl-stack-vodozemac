@@ -1,6 +1,6 @@
 (defsystem "cl-stack-vodozemac"
   ;; vodozemac's version, then the revision of this package.
-  :version "0.12.0.1"
+  :version "0.12.0.2"
   :description "Olm, Megolm and SAS for Matrix end-to-end encryption: CFFI binding and native overlays for vodozemac"
   :author "Nikolai Matiushev"
   :license "MIT"

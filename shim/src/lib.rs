@@ -17,10 +17,12 @@
 //!   expected to be.
 //! * No panic leaves: it becomes `INTERNAL`, and the object it happened in answers
 //!   `INTERNAL` from then on.
-//! * Statuses are all that is said about a failure: no text, so no key material.
+//! * Statuses are all that is said about a failure: no text, so no key material. The
+//!   message of a panic is not written to stderr either.
 
+use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Mutex;
+use std::sync::{Mutex, Once};
 
 use vodozemac::{
     Curve25519PublicKey, Curve25519SecretKey, DecodeError, Ed25519PublicKey, Ed25519SecretKey,
@@ -167,9 +169,32 @@ fn libolm_pickle_error(error: LibolmPickleError) -> Status {
 
 // --- the boundary
 
+thread_local! {
+    /// True while this thread runs the body of a `guard`.
+    static GUARDED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Rust's hook writes the message of a panic, which may quote data, to stderr. In a
+/// guarded body nothing does; elsewhere, in tests, the hook that was there goes on.
+fn silence_panics() {
+    static HOOK: Once = Once::new();
+    HOOK.call_once(|| {
+        let hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if !GUARDED.get() {
+                hook(info);
+            }
+        }));
+    });
+}
+
 /// Runs `body`; its error, or a panic, becomes the status.
 fn guard(body: impl FnOnce() -> Fallible<()>) -> Status {
-    match catch_unwind(AssertUnwindSafe(body)) {
+    silence_panics();
+    let outer = GUARDED.replace(true);
+    let result = catch_unwind(AssertUnwindSafe(body));
+    GUARDED.set(outer);
+    match result {
         Ok(Ok(())) => OK,
         Ok(Err(status)) => status,
         Err(payload) => {
@@ -1355,6 +1380,20 @@ mod tests {
     }
 
     #[test]
+    fn a_panic_writes_nothing() {
+        // The test above, alone in a process of its own whose output can be read.
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::a_panic_becomes_a_status_and_poisons_the_object"])
+            .arg("--nocapture")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned();
+        assert!(output.status.success() && text.contains("1 passed"), "{text}");
+        assert!(!text.contains("panicked"), "{text}");
+        assert!(!text.contains("expected by this test"), "{text}");
+    }
+
+    #[test]
     fn the_bound_holds_for_every_message() {
         let alice = Account::new();
         let mut bob = Account::new();
@@ -1401,6 +1440,39 @@ mod tests {
             assert_eq!(vz_version(out, 8, std::ptr::null_mut()), ARGUMENT);
             vz_account_free(std::ptr::null_mut());
         }
+    }
+
+    #[test]
+    fn a_null_object_is_refused_by_every_reader() {
+        let (mut buffer, mut length) = ([0u8; 64], 0usize);
+        let out = buffer.as_mut_ptr();
+        macro_rules! refuse {
+            (read: $($reader:ident)*) => { $(
+                let status = unsafe { $reader(std::ptr::null(), out, 64, &mut length) };
+                assert_eq!(status, ARGUMENT, stringify!($reader));
+            )* };
+            (number: $($reader:ident)*) => { $(
+                let mut number = Default::default();
+                assert_eq!(unsafe { $reader(std::ptr::null(), &mut number) }, ARGUMENT);
+                let null = std::ptr::null_mut();
+                assert_eq!(unsafe { $reader(std::ptr::null(), null) }, ARGUMENT);
+            )* };
+            (pickle: $($pickle:ident)*) => { $(
+                let key = [0u8; 32];
+                let null = std::ptr::null();
+                let status = unsafe { $pickle(null, key.as_ptr(), 32, out, 64, &mut length) };
+                assert_eq!(status, ARGUMENT, stringify!($pickle));
+            )* };
+        }
+        refuse!(read: vz_account_ed25519_key vz_account_curve25519_key vz_account_one_time_keys
+            vz_account_fallback_key vz_session_id vz_group_session_id vz_group_session_key
+            vz_group_session_key_base64 vz_inbound_group_session_id vz_sas_public_key
+            vz_established_sas_our_key vz_established_sas_their_key);
+        refuse!(number: vz_account_max_one_time_keys vz_account_stored_one_time_keys
+            vz_account_forget_fallback_key vz_session_has_received_message
+            vz_group_session_message_index vz_inbound_group_session_first_known_index);
+        refuse!(pickle: vz_account_pickle vz_account_pickle_libolm vz_session_pickle
+            vz_group_session_pickle vz_inbound_group_session_pickle);
     }
 
     // --- libolm pickles

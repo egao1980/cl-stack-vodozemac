@@ -19,6 +19,35 @@
     (ng (handle-open-p first-handle))
     (ng (handle-open-p second-handle))))
 
+(deftest with-handles-refuses-what-is-no-handle
+  (let ((first-handle nil)
+        (entered nil))
+    (fails (with-handles ((a (setf first-handle (make-account)))
+                          (b :no-handle))
+             (setf entered (list a b)))
+           'vodozemac-argument-error :argument)
+    (ng entered)
+    (ng (handle-open-p first-handle)))
+  (fails (close-handle :no-handle) 'vodozemac-argument-error :argument)
+  (fails (handle-open-p nil) 'vodozemac-argument-error :argument))
+
+(deftest bodies-with-declarations
+  (let ((kept nil))
+    (ok (equal '(43 5)
+               (with-handles ((account (make-account))
+                              ((unused more) (values (make-group-session) 5)))
+                 (declare (type account account) (type integer more) (ignore unused))
+                 (setf kept account)
+                 (list (length (account-curve25519-key account)) more))))
+    (ng (handle-open-p kept)))
+  (let ((kept nil))
+    (ok (= 14 (with-wiped-octets ((a (filled 2 3))
+                                  (b (filled 2 4)))
+                (declare (type octets a b))
+                (setf kept a)
+                (+ (reduce #'+ a) (reduce #'+ b)))))
+    (ok (every #'zerop kept))))
+
 (deftest another-kind-of-handle
   (with-handles ((account (make-account)))
     (fails (olm-encrypt account "x") 'vodozemac-argument-error :argument)
