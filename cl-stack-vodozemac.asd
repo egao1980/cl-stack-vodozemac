@@ -36,7 +36,14 @@
                (:file "megolm-test")
                (:file "sas-test")
                (:file "pickle-test")
-               (:file "handle-test"))
+               (:file "handle-test")
+               (:file "python-test"))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run c)
                       (error "tests failed for ~A" (component-name c)))))
+
+(defsystem "cl-stack-vodozemac/parity"
+  ;; Run by hand: it starts Python through uv. See tests/parity/README.md.
+  :depends-on ("cl-stack-vodozemac" "encoding-protocol" "process-protocol" "process-backend-uiop")
+  :pathname "tests/parity"
+  :components ((:file "parity")))
